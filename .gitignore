@@ -1,0 +1,6 @@
+node_modules/
+server/certs/
+server/lab.db
+server/lab.db-*
+*.log
+.DS_Store

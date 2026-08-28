@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Security Lab Test Client</title>
+<style>
+  :root {
+    --bg: #0f1220;
+    --panel: #171b2e;
+    --accent: #6ee7b7;
+    --danger: #f87171;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px;
+  }
+  h1 { font-size: 1.2rem; margin-bottom: 4px; }
+  .banner {
+    background: #3f1d1d;
+    border: 1px solid var(--danger);
+    color: #fecaca;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    margin-bottom: 16px;
+  }
+  .panel {
+    background: var(--panel);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
+  input {
+    width: 100%;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #2b3050;
+    background: #0f1220;
+    color: var(--text);
+    margin-top: 4px;
+  }
+  button {
+    margin-top: 12px;
+    padding: 10px 14px;
+    border: none;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #06251a;
+    font-weight: 600;
+    cursor: pointer;
+    margin-right: 8px;
+  }
+  button.secondary { background: #2b3050; color: var(--text); }
+  button.danger { background: var(--danger); color: #2a0a0a; }
+  .msg { margin-top: 10px; font-size: 0.9rem; }
+  .msg.ok { color: var(--accent); }
+  .msg.err { color: var(--danger); }
+  .stat { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #232746; font-size: 0.9rem; }
+  pre {
+    background: #0f1220;
+    border: 1px solid #2b3050;
+    padding: 10px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 0.75rem;
+    max-height: 220px;
+  }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  small.hint { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<h1>🔬 Security Lab Test Client</h1>
+<div class="banner">
+  Local security laboratory — connects only to a development server you control.
+  Do not point this at any server you don't own.
+</div>
+
+<div class="panel">
+  <label>Development server URL</label>
+  <input id="serverUrl" placeholder="https://192.168.x.x:4443" value="https://localhost:4443" />
+  <button class="secondary" onclick="checkServer()">Check connection</button>
+  <div id="serverMsg" class="msg"></div>
+</div>
+
+<div class="panel" id="authPanel">
+  <h3 style="margin-top:0">Test account</h3>
+  <label>Username</label>
+  <input id="username" placeholder="testuser1" />
+  <label>Password</label>
+  <input id="password" type="password" placeholder="at least 8 characters" />
+  <div class="row">
+    <button onclick="register()">Register test user</button>
+    <button onclick="login()">Login</button>
+  </div>
+  <div id="authMsg" class="msg"></div>
+</div>
+
+<div class="panel" id="gamePanel" style="display:none">
+  <h3 style="margin-top:0">Game screen</h3>
+  <div class="stat"><span>Player name</span><span id="s-username">-</span></div>
+  <div class="stat"><span>Player ID</span><span id="s-playerid">-</span></div>
+  <div class="stat"><span>Position</span><span id="s-pos">-</span></div>
+  <div class="stat"><span>Speed</span><span id="s-speed">-</span></div>
+  <div class="stat"><span>Coins</span><span id="s-coins">-</span></div>
+  <div class="stat"><span>Inventory</span><span id="s-inv">-</span></div>
+  <button class="secondary" onclick="refreshState()">Refresh state</button>
+  <button class="danger" onclick="logout()">Logout</button>
+</div>
+
+<div class="panel" id="movePanel" style="display:none">
+  <h3 style="margin-top:0">Movement — tampering demonstration</h3>
+  <p><small class="hint">
+    <b>Unsafe:</b> sends x/y/speed directly — the server trusts it as-is.
+    Try intercepting this call in HTTP Toolkit and editing "speed" before it
+    reaches the server. <br/>
+    <b>Safe:</b> sends only a direction; the server computes the resulting
+    position itself using a fixed speed, ignoring anything else you send.
+  </small></p>
+  <div class="row">
+    <button onclick="moveUnsafe()">Move (unsafe) →</button>
+    <button onclick="moveSafe()">Move (safe) →</button>
+  </div>
+  <div id="moveMsg" class="msg"></div>
+</div>
+
+<div class="panel" id="logPanel" style="display:none">
+  <h3 style="margin-top:0">Dev observation log (client-side)</h3>
+  <small class="hint">Mirrors what the server logs — compare with what you see in HTTP Toolkit.</small>
+  <pre id="log"></pre>
+</div>
+
+<script>
+let token = null;
+let currentUser = null;
+
+function baseUrl() {
+  return document.getElementById('serverUrl').value.replace(/\/$/, '');
+}
+
+function logLine(label, data) {
+  const el = document.getElementById('log');
+  document.getElementById('logPanel').style.display = 'block';
+  const ts = new Date().toLocaleTimeString();
+  el.textContent = `[${ts}] ${label}\n${JSON.stringify(data, null, 2)}\n\n` + el.textContent;
+}
+
+function setMsg(id, text, ok) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = 'msg ' + (ok ? 'ok' : 'err');
+}
+
+async function checkServer() {
+  try {
+    const res = await fetch(baseUrl() + '/lab/info');
+    const data = await res.json();
+    setMsg('serverMsg', `Connected. Server mode: ${data.mode.toUpperCase()} — ${data.description}`, true);
+    logLine('lab/info', data);
+  } catch (e) {
+    setMsg('serverMsg', 'Could not reach server: ' + e.message + ' (check URL, that the server is running, and that this device trusts its TLS certificate).', false);
+  }
+}
+
+async function register() {
+  const username = document.getElementById('username').value;
+  const password = document.getElementById('password').value;
+  try {
+    const res = await fetch(baseUrl() + '/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    logLine('POST /register', data);
+    if (!res.ok) return setMsg('authMsg', data.error || 'Registration failed', false);
+    setMsg('authMsg', 'Test account created — you can log in now.', true);
+  } catch (e) {
+    setMsg('authMsg', 'Request failed: ' + e.message, false);
+  }
+}
+
+async function login() {
+  const username = document.getElementById('username').value;
+  const password = document.getElementById('password').value;
+  try {
+    const res = await fetch(baseUrl() + '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    logLine('POST /login', data);
+    if (!res.ok) return setMsg('authMsg', data.error || 'Login failed', false);
+    token = data.token;
+    currentUser = username;
+    setMsg('authMsg', `Logged in (mode: ${data.mode}).`, true);
+    document.getElementById('gamePanel').style.display = 'block';
+    document.getElementById('movePanel').style.display = 'block';
+    await refreshState();
+  } catch (e) {
+    setMsg('authMsg', 'Request failed: ' + e.message, false);
+  }
+}
+
+function authHeaders() {
+  return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
+async function refreshState() {
+  try {
+    const [profileRes, stateRes, invRes] = await Promise.all([
+      fetch(baseUrl() + '/profile', { headers: authHeaders(), credentials: 'include' }),
+      fetch(baseUrl() + '/game/state', { headers: authHeaders(), credentials: 'include' }),
+      fetch(baseUrl() + '/inventory', { headers: authHeaders(), credentials: 'include' }),
+    ]);
+    const profile = await profileRes.json();
+    const state = await stateRes.json();
+    const inv = await invRes.json();
+    logLine('GET /profile, /game/state, /inventory', { profile, state, inv });
+
+    document.getElementById('s-username').textContent = profile.profile?.username || currentUser;
+    document.getElementById('s-playerid').textContent = state.playerId;
+    document.getElementById('s-pos').textContent = `(${state.x.toFixed(1)}, ${state.y.toFixed(1)})`;
+    document.getElementById('s-speed').textContent = state.speed;
+    document.getElementById('s-coins').textContent = state.coins;
+    document.getElementById('s-inv').textContent = inv.inventory.join(', ');
+  } catch (e) {
+    setMsg('authMsg', 'Failed to load state: ' + e.message, false);
+  }
+}
+
+async function moveUnsafe() {
+  try {
+    const res = await fetch(baseUrl() + '/game/move-unsafe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      credentials: 'include',
+      body: JSON.stringify({ x: Math.random() * 100, y: Math.random() * 100, speed: 10 }),
+    });
+    const data = await res.json();
+    logLine('POST /game/move-unsafe', data);
+    setMsg('moveMsg', 'Unsafe move sent — server accepted speed as-is: ' + data.speed, true);
+    refreshState();
+  } catch (e) { setMsg('moveMsg', e.message, false); }
+}
+
+async function moveSafe() {
+  try {
+    const res = await fetch(baseUrl() + '/game/move-safe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      credentials: 'include',
+      body: JSON.stringify({ dx: 1, dy: 0.3 }),
+    });
+    const data = await res.json();
+    logLine('POST /game/move-safe', data);
+    setMsg('moveMsg', 'Safe move sent — server computed speed itself: ' + data.speed, true);
+    refreshState();
+  } catch (e) { setMsg('moveMsg', e.message, false); }
+}
+
+async function logout() {
+  try {
+    const res = await fetch(baseUrl() + '/logout', {
+      method: 'POST',
+      headers: authHeaders(),
+      credentials: 'include',
+    });
+    const data = await res.json();
+    logLine('POST /logout', data);
+    token = null;
+    document.getElementById('gamePanel').style.display = 'none';
+    document.getElementById('movePanel').style.display = 'none';
+    setMsg('authMsg', 'Logged out.', true);
+  } catch (e) { setMsg('authMsg', e.message, false); }
+}
+</script>
+</body>
+</html>
